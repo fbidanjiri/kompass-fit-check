@@ -10,6 +10,9 @@ Parameters:
   ToEmails:
     Type: CommaDelimitedList
     Default: farshad.bidanjiri@zesty.co,ed.villalobos@zesty.co
+  SenderEmail:
+    Type: String
+    Default: fit-check@sales-sandbox.zesty.co
   PageObjectKey:
     Type: String
     Default: kompass-fit-check-78f701d1.html
@@ -25,6 +28,39 @@ Resources:
     Type: AWS::SES::EmailIdentity
     Properties:
       EmailIdentity: !Select [1, !Ref ToEmails]
+
+  # Domain identity with Easy DKIM so mail passes zesty.co DMARC (p=quarantine) instead of landing in spam.
+  SenderDomainIdentity:
+    Type: AWS::SES::EmailIdentity
+    Properties:
+      EmailIdentity: sales-sandbox.zesty.co
+
+  SenderDkimRecord1:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: Z08352323OHVWU171IEDM
+      Name: !GetAtt SenderDomainIdentity.DkimDNSTokenName1
+      Type: CNAME
+      TTL: "1800"
+      ResourceRecords: [!GetAtt SenderDomainIdentity.DkimDNSTokenValue1]
+
+  SenderDkimRecord2:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: Z08352323OHVWU171IEDM
+      Name: !GetAtt SenderDomainIdentity.DkimDNSTokenName2
+      Type: CNAME
+      TTL: "1800"
+      ResourceRecords: [!GetAtt SenderDomainIdentity.DkimDNSTokenValue2]
+
+  SenderDkimRecord3:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: Z08352323OHVWU171IEDM
+      Name: !GetAtt SenderDomainIdentity.DkimDNSTokenName3
+      Type: CNAME
+      TTL: "1800"
+      ResourceRecords: [!GetAtt SenderDomainIdentity.DkimDNSTokenValue3]
 
   SubmissionsTable:
     Type: AWS::DynamoDB::Table
@@ -121,7 +157,7 @@ Resources:
                 Resource: "*"
                 Condition:
                   StringEquals:
-                    ses:FromAddress: !Ref FromEmail
+                    ses:FromAddress: !Ref SenderEmail
 
   SubmissionsFunction:
     Type: AWS::Lambda::Function
@@ -133,7 +169,7 @@ Resources:
       Environment:
         Variables:
           TABLE_NAME: !Ref SubmissionsTable
-          FROM_EMAIL: !Ref FromEmail
+          FROM_EMAIL: !Ref SenderEmail
           TO_EMAILS: !Join [",", !Ref ToEmails]
       Code:
         ZipFile: |
@@ -163,12 +199,15 @@ Resources:
 
               await ddb.send(new PutCommand({ TableName: TABLE, Item: item }));
 
+              // Reply-To the customer so replying to the summary reaches them; skip anything that isn't a plain address.
+              const replyTo = /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(body.filledByEmail) ? [body.filledByEmail] : undefined;
               const subject = "Kompass fit check - " + body.companyName + " - " + (body.verdict || "submitted");
               for (const recipient of TO) {
                 try {
                   await ses.send(new SendEmailCommand({
                     FromEmailAddress: FROM,
                     Destination: { ToAddresses: [recipient] },
+                    ReplyToAddresses: replyTo,
                     Content: { Simple: {
                       Subject: { Data: subject },
                       Body: { Text: { Data: body.summaryText || JSON.stringify(body, null, 2) } }
