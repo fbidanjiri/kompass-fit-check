@@ -28,7 +28,7 @@ networking, Object Storage, NoSQL, Email Delivery, Functions, API Gateway, Loggi
 
    ```bash
    docker login <key>.ocir.io -u '<namespace>/<your-oci-username>'
-   docker build --platform linux/amd64 -t <key>.ocir.io/<namespace>/kompass-fit-check/submissions:1.0.0 oci/function
+   docker build --platform linux/amd64 --provenance=false --sbom=false -t <key>.ocir.io/<namespace>/kompass-fit-check/submissions:1.0.0 oci/function
    docker push <key>.ocir.io/<namespace>/kompass-fit-check/submissions:1.0.0
    ```
 

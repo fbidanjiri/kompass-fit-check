@@ -71,5 +71,19 @@ module.exports = { makeHandler };
 
 if (require.main === module) {
   const fdk = require("@fnproject/fdk");
-  fdk.handle(makeHandler(ociDeps()), { inputMode: "string" });
+  // Build the OCI clients on the first call, not at startup: a crash before the FDK listens
+  // shows up only as "Container failed to initialize", with nothing in the function logs.
+  let handler;
+  fdk.handle(async (input, ctx) => {
+    if (!handler) {
+      try {
+        handler = makeHandler(ociDeps());
+      } catch (err) {
+        console.error("Failed to initialise OCI clients:", err);
+        ctx.httpGateway.statusCode = 500;
+        return JSON.stringify({ error: "Internal error" });
+      }
+    }
+    return handler(input, ctx);
+  }, { inputMode: "string" });
 }
