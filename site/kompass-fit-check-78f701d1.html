@@ -32,6 +32,17 @@
   .q.sub{border-top:none;margin-left:16px;padding:10px 0 10px 14px;border-left:2px solid var(--purple)}
   .followup{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--purple);margin-bottom:4px}
   .q label.lbl{display:block;font-weight:700;font-size:14px;margin-bottom:2px}
+  label.lbl{position:relative}
+  .tip{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:6px;padding:0;
+    border-radius:50%;border:1px solid var(--ink-faint);background:#fff;color:var(--ink-soft);font:700 11px/1 var(--body);
+    cursor:help;vertical-align:1px}
+  .tip:hover,.tip:focus{border-color:var(--blue);color:var(--blue)}
+  .tip:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+  .tiptext{display:none;position:absolute;left:0;top:100%;z-index:20;margin-top:6px;max-width:min(420px,100%);
+    background:var(--ink);color:#fff;font-weight:400;font-size:12.5px;line-height:1.45;padding:9px 11px;border-radius:8px;
+    box-shadow:0 6px 20px rgba(25,15,54,.18)}
+  .tip:hover + .tiptext,.tip:focus + .tiptext{display:block}
+  .tiptext code{color:var(--green);font-size:12px}
   .q .why{color:var(--ink-faint);font-size:12.5px;margin-bottom:9px}
   .opts{display:flex;flex-wrap:wrap;gap:7px}
   .opts button{font-family:var(--body);font-size:13px;padding:7px 13px;border-radius:999px;border:1px solid var(--mist);
@@ -92,6 +103,82 @@
 <script>
 const API_URL = "https://ft134c58eh.execute-api.us-west-2.amazonaws.com/submissions";
 
+/* ---------- "?" explanations (customer-facing) ---------- */
+const TIPS = {
+  cloud: "Where your Kubernetes clusters run and which distribution manages them. Many of the questions below adapt to this answer.",
+  clusterCount: "How many Kubernetes clusters are in scope for the POC.",
+  account: "Lets us match the clusters to the right cloud account and its cost data.",
+  autoscaler: "The component that adds and removes nodes as demand changes. Kompass's pod placement works with Karpenter or Cluster Autoscaler.",
+  kver: s => s.cloud===OPENSHIFT ? "Check with <code>oc version</code>. OpenShift 4.15 runs Kubernetes 1.28 and 4.20 runs 1.33. Kompass needs 1.28 or newer; from 1.33 it can resize pods in place without restarting them." : "Check with <code>kubectl version</code> (Server Version). Kompass needs 1.28 or newer; from 1.33 it can resize pods in place without restarting them.",
+  hpa: "Horizontal Pod Autoscaler or KEDA change the number of replicas. Kompass can tune replica counts for workloads that already use one.",
+  vpaExisting: "The Vertical Pod Autoscaler also changes pod CPU and memory requests. In Auto or Recreate mode it would compete with Kompass on the same workloads. Check with <code>kubectl get vpa -A</code>.",
+  hosting: "Whether the nodes are VMs in a public cloud, servers in your own data center, or a mix of both.",
+  hostingCloud: "The cloud provider that hosts the cloud part of the environment.",
+  onpremInfra: "The virtualization or hardware layer under your Kubernetes nodes.",
+  outboundProxy: "If internet traffic has to go through a proxy (for example Squid or Zscaler), Kompass needs the proxy address and the in-cluster addresses that should bypass it.",
+  registryMirror: "If nodes pull container images from an internal registry instead of public ones, the Kompass images and Helm chart need to be copied there first.",
+  clusterAdmin: "Kompass installs cluster-wide resources (CustomResourceDefinitions and RBAC), which need cluster-admin rights. If the installer only has namespace or project access, a cluster admin will need to run that part.",
+  podSecurity: s => s.cloud===OPENSHIFT ? "OpenShift uses Security Context Constraints (SCCs) to control what pods may do. Kompass components need an SCC beyond the default restricted-v2, and only a cluster admin can grant it." : "Pod Security Admission rejects pods that don't meet a namespace's security profile. Check the <code>pod-security.kubernetes.io/enforce</code> label with <code>kubectl get ns --show-labels</code>.",
+  onpremCost: "On-prem servers have no cloud price list. A cost per node, or per vCPU and GB of memory, lets us show savings in dollars.",
+  nodes: "Roughly how many nodes across the clusters in scope. It helps size Kompass's metrics storage.",
+  workloads: "Roughly how many Deployments, StatefulSets, Jobs and other workloads across the clusters in scope.",
+  mix: "The kinds of Kubernetes workloads that make up most of your usage.",
+  pdb: "PodDisruptionBudgets limit how many replicas can be down at once, and Kompass respects them when it moves pods. Check with <code>kubectl get pdb -A</code>.",
+  javaWorkloads: "Java apps manage their own memory (the JVM heap), so Kompass can size them more precisely when it can read JVM metrics.",
+  jvmMetrics: "Optional. Kompass can read JVM metrics from Micrometer or JMX Exporter to size Java pods based on real heap use.",
+  cni: "The networking plugin that gives pods their IP addresses. Some setups change how the Kubernetes control plane reaches Kompass's admission webhook.",
+  ciliumMode: "How Cilium assigns pod IP addresses. Check with <code>kubectl -n kube-system get configmap cilium-config -o yaml</code> and look at <code>ipam</code> and <code>routing-mode</code>.",
+  internetAccess: "Kompass installs from a public Helm chart, pulls public container images and connects to Zesty's service. Without direct internet access these need a mirror or a proxy.",
+  egressPolicy: "Some environments block all outbound traffic except to approved destinations. If yours does, we'll send the exact destinations and ports to allow.",
+  mesh: "A service mesh such as Istio can block outbound traffic from pods unless it's explicitly allowed.",
+  meshType: "Which service mesh you run.",
+  imds: s => s.cloud==="AWS / EKS" ? "The EC2 instance metadata service (IMDS) tells a node its account, region and identity. If pods can't reach it, we'll set those values in the install configuration instead." : "Cloud VMs have a local metadata service that tells them their account, region and identity. If pods can't reach it, some values need to be set in the install configuration instead.",
+  webhooks: "Admission webhooks change pods as they're created (policy engines, sidecar injectors). If one also changes CPU or memory requests, it can override Kompass's changes.",
+  gitops: "If a GitOps tool syncs your manifests, it may undo Kompass's resource changes unless it's told to ignore them.",
+  gitopsFix: "A setting that tells your GitOps tool to ignore the resource changes Kompass makes, so it doesn't revert them.",
+  deployMethod: "How you'll install the Kompass Helm chart.",
+  helmVersion: "Check with <code>helm version</code>.",
+  terraformVersion: "The version of the <code>hashicorp/helm</code> Terraform provider.",
+  cur: s => (s.cloud==="Azure / AKS" ? "A Cost Management export" : s.cloud==="Google Cloud / GKE" ? "The Cloud Billing export to BigQuery" : s.cloud==="Oracle / OKE" ? "The OCI Usage Report" : "The AWS Cost and Usage Report (CUR)") + " has your actual negotiated prices. Without it, cost figures use list prices.",
+  storage: "Kompass keeps its metrics on persistent volumes, and the storage class must allow them to grow. Check with <code>kubectl get storageclass</code> (ALLOWVOLUMEEXPANSION should be true).",
+  auditLogging: "Control-plane audit logs record every change made through the Kubernetes API, including Kompass's, so you have an independent record of what changed.",
+  observability: "The monitoring tools you already run, so we know what Kompass can work alongside.",
+  ksmExisting: "kube-state-metrics publishes metrics about Kubernetes objects. If you already run it, Kompass uses yours instead of installing a second copy. Check with <code>kubectl get deploy -A | grep kube-state-metrics</code>.",
+  gpuInScope: "Answer yes if the POC should include GPU optimization for inference workloads.",
+  gpuVendor: "Zesty's GPU optimization works with NVIDIA GPUs.",
+  gpuTypes: "The GPU models on your nodes, for example from the <code>nvidia.com/gpu.product</code> node label.",
+  gpuDriver: "Check with <code>nvidia-smi</code> on a GPU node (Driver Version). Zesty needs r615 or newer.",
+  gpuOperator: "NVIDIA's operator that installs and manages the GPU software stack on your nodes. Zesty needs v26.7.0 or newer.",
+  gpuDriverMgmt: "Zesty needs the GPU Operator to manage the driver, rather than a driver preinstalled in the node image.",
+  gpuOperatorNri: "The GPU Operator can run its own NRI plugin. It needs to be off for Zesty's GPU optimization.",
+  gpuRuntime: "The container runtime on your GPU nodes. Check the CONTAINER-RUNTIME column of <code>kubectl get nodes -o wide</code>.",
+  gpuNri: "NRI (Node Resource Interface) lets plugins adjust containers as they start. It must be enabled on the GPU nodes.",
+  gpuPool: "A set of GPU nodes Zesty runs on during the POC. It can be an existing pool or a new one, as long as its nodes meet the driver and NRI requirements.",
+  gpuTaints: "Taints keep pods off nodes unless they tolerate them. Tell us about custom ones so Zesty's components can tolerate them.",
+  gpuSharing: "Ways to run more than one workload on a GPU: MIG partitions, time-slicing, MPS or HAMi.",
+  gpuScheduler: "Any scheduler that places pods instead of, or alongside, the default Kubernetes scheduler.",
+  kaiOk: "Zesty uses KAI Scheduler, NVIDIA's open-source scheduler, to place more than one pod on a GPU. During the POC it schedules every workload in the POC node pool.",
+  gpuEngines: "The software that serves your models.",
+  tfMemGrowth: "By default TensorFlow reserves all GPU memory up front. With memory growth on, it only takes what it needs.",
+  sglangMetrics: "SGLang only publishes its <code>/metrics</code> endpoint when started with <code>--enable-metrics</code>.",
+  gpusPerPod: "Some models are split across several GPUs (tensor parallelism), and some pods have GPUs in more than one container.",
+  gpuDeploy: "The Kubernetes object or framework that runs your inference pods.",
+  gpuMemSetting: "Inference engines reserve a share of GPU memory, for example vLLM <code>--gpu-memory-utilization</code> or SGLang <code>--mem-fraction-static</code>. We need to know where that value is set.",
+  gpuMetrics: "Engines publish metrics such as queue length and cache use at <code>/metrics</code>. Zesty reads them from inside the cluster, so NetworkPolicies or strict mTLS must allow it.",
+  gpuScaling: "How the number of inference replicas changes. It helps to have one example ready: the metric it scales on and its target value.",
+};
+function tipHtml(id){
+  const t = resolveField(TIPS[id], state);
+  if (!t) return "";
+  return `<button type="button" class="tip" aria-label="What does this mean?" aria-describedby="tip_${id}">?</button><span role="tooltip" class="tiptext" id="tip_${id}">${t}</span>`;
+}
+document.addEventListener("keydown", e => { if (e.key==="Escape" && document.activeElement && document.activeElement.classList.contains("tip")) document.activeElement.blur(); });
+
+// On-prem / private-environment scoping (Rancher, OpenShift, self-managed).
+const OPENSHIFT = "Red Hat OpenShift (OCP / ROSA / ARO)";
+const onPremFlavor = s => s.cloud==="Rancher (RKE / RKE2)" || s.cloud===OPENSHIFT || s.cloud==="Other or self-managed";
+const onPremHosted = s => onPremFlavor(s) && (s.hosting==="On-prem data center" || s.hosting==="Hybrid (on-prem and cloud)");
+
 const QUESTIONS = [
   { section:"Platform and autoscaling", hint:"",
     items:[
@@ -100,15 +187,38 @@ const QUESTIONS = [
           if (s.cloud==="AWS / EKS") return ["Karpenter","Cluster Autoscaler","Managed node groups only","EKS Auto Mode","None","Not sure","Other"];
           if (s.cloud==="Azure / AKS") return ["Cluster Autoscaler","AKS Node Auto Provisioning (NAP, Karpenter-based)","None","Not sure","Other"];
           if (s.cloud==="Oracle / OKE") return ["Cluster Autoscaler","Karpenter (Oracle's KPO provider)","None","Not sure","Other"];
+          if (s.cloud==="Google Cloud / GKE") return ["Cluster Autoscaler","Cluster Autoscaler with node auto-provisioning","GKE Autopilot","None","Not sure","Other"];
           if (s.cloud==="Rancher (RKE / RKE2)") return ["Cluster Autoscaler","Manual / fixed node pools","None","Not sure","Other"];
+          if (s.cloud===OPENSHIFT) return ["OpenShift Cluster Autoscaler (MachineAutoscaler)","Manual / fixed MachineSets","None","Not sure","Other"];
           return ["Karpenter","Cluster Autoscaler","Managed node groups only","Manual / fixed node pools","None","Not sure","Other"];
         }, otherText:true, showIf: s => !!s.cloud },
-      { id:"kver", label:"Kubernetes version",
+      { id:"kver", label: s => s.cloud===OPENSHIFT ? "Kubernetes version (OpenShift 4.20 = 1.33, 4.15 = 1.28)" : "Kubernetes version",
         opts:["1.33 or above","1.28 – 1.32","Below 1.28","Not sure"] },
       { id:"hpa", label:"HPA or KEDA coverage",
         opts:["Most workloads","Some workloads","None"] },
       { id:"vpaExisting", label:"Existing Vertical Pod Autoscaler (VPA) on these workloads",
         opts:["Not running","Yes — Off / Initial mode (recommendations only)","Yes — Auto or Recreate mode","Not sure"] },
+    ]},
+  { section:"On-prem and private environments", hint:"Only shown for Rancher, OpenShift and self-managed clusters.",
+    items:[
+      { id:"hosting", label:"Where these clusters run",
+        opts:["Public cloud (VMs we manage)","On-prem data center","Hybrid (on-prem and cloud)","Not sure"], showIf: onPremFlavor },
+      { id:"hostingCloud", label:"Which public cloud", multi:true,
+        opts:["AWS","Azure","Google Cloud","Oracle Cloud","Other"], otherText:true,
+        showIf: s => onPremFlavor(s) && (s.hosting==="Public cloud (VMs we manage)" || s.hosting==="Hybrid (on-prem and cloud)") },
+      { id:"onpremInfra", label:"On-prem infrastructure", multi:true,
+        opts:["VMware vSphere","Bare metal","Nutanix","OpenStack","Other"], otherText:true, showIf: onPremHosted },
+      { id:"outboundProxy", label:"Outbound traffic goes through a corporate HTTP(S) proxy",
+        opts:["No","Yes","Not sure"], showIf: onPremFlavor },
+      { id:"registryMirror", label:"Internal image registry or mirror",
+        opts:["None — pull from public registries","Artifactory","Harbor","Quay","Nexus","Other"], otherText:true, showIf: onPremFlavor },
+      { id:"clusterAdmin", label:"Installer has cluster-admin (can create CRDs and cluster-wide RBAC)",
+        opts:["Yes","No — namespace or project-scoped only","Not sure"], showIf: onPremFlavor },
+      { id:"podSecurity", label: s => s.cloud===OPENSHIFT ? "Cluster admin can grant Kompass a custom SecurityContextConstraint (SCC)" : "Pod Security Admission level enforced on new namespaces",
+        opts: s => s.cloud===OPENSHIFT ? ["Yes","No — restricted-v2 only","Not sure"] : ["Privileged or none","Baseline","Restricted","Not sure"],
+        showIf: onPremFlavor },
+      { id:"onpremCost", label:"Internal cost model for on-prem nodes (e.g. cost per vCPU / GB, or per server)",
+        opts:["Yes","No","Not sure"], showIf: onPremHosted },
     ]},
   { section:"Scale and workload mix", hint:"",
     items:[
@@ -133,14 +243,16 @@ const QUESTIONS = [
           if (s.cloud==="AWS / EKS") return ["AWS VPC CNI (default)","Cilium","Calico","Other","Not sure"];
           if (s.cloud==="Azure / AKS") return ["Azure CNI (default)","Cilium (Azure CNI Powered by Cilium)","Calico","Kubenet","Other","Not sure"];
           if (s.cloud==="Oracle / OKE") return ["OCI VCN-Native CNI (default)","Flannel","Cilium","Calico","Other","Not sure"];
+          if (s.cloud==="Google Cloud / GKE") return ["GKE Dataplane V2 (default)","Legacy dataplane (kube-proxy)","Other","Not sure"];
           if (s.cloud==="Rancher (RKE / RKE2)") return ["Canal (Calico + Flannel, RKE2 default)","Calico","Cilium","Flannel","Other","Not sure"];
+          if (s.cloud===OPENSHIFT) return ["OVN-Kubernetes (default)","OpenShift SDN (legacy)","Cilium","Calico","Other","Not sure"];
           return ["Cilium","Calico","Other","Not sure"];
         }, otherText:true, showIf: s => !!s.cloud },
       { id:"ciliumMode", label:"Cilium IPAM mode",
         opts:["ENI / native routing","Chaining with VPC CNI","Overlay (cluster-pool, VXLAN or Geneve)","Not sure"],
         showIf: s => (s.cni||"").includes("Cilium") },
       { id:"internetAccess", label:"Cluster can reach the Helm chart repo and pull images from ECR/registries",
-        opts:["Yes","No — restricted or mirrored","Not sure"] },
+        opts:["Yes","No — restricted or mirrored","No — fully air-gapped (no outbound at all)","Not sure"] },
       { id:"egressPolicy", label:"Egress restricted to an explicit allow-list",
         opts:["No, egress is open","Yes, default-deny with an allow-list","Not sure"],
         showIf: s => s.internetAccess === "Yes" },
@@ -149,10 +261,66 @@ const QUESTIONS = [
       { id:"meshType", label:"Which mesh",
         opts:["Istio","Linkerd","Other"], otherText:true,
         showIf: s => s.mesh === "Mesh with restricted egress" },
-      { id:"imds", label:"Instance metadata restricted",
-        opts:["No restriction","Restricted or IMDSv2-only","Not sure"] },
+      { id:"imds", label: s => {
+          if (s.cloud==="AWS / EKS") return "Instance metadata restricted";
+          if (s.cloud==="Azure / AKS") return "Azure Instance Metadata Service (IMDS) blocked for pods";
+          if (s.cloud==="Google Cloud / GKE") return "Node metadata hidden from pods (e.g. GKE metadata server / Workload Identity)";
+          if (s.cloud==="Oracle / OKE") return "OCI instance metadata blocked for pods";
+          return "Cloud instance metadata blocked for pods";
+        },
+        opts: s => s.cloud==="AWS / EKS" ? ["No restriction","Restricted or IMDSv2-only","Not sure"] : ["No restriction","Blocked or restricted","Not sure"],
+        // meaningless on bare metal / private data centers
+        showIf: s => !!s.cloud && s.hosting!=="On-prem data center" },
       { id:"webhooks", label:"Third-party mutating webhooks", multi:true,
         opts:["Kyverno","OPA / Gatekeeper","Datadog Admission Controller","Service mesh sidecar injector","Other","None"], otherText:true },
+    ]},
+  { section:"GPU optimization", hint:"Only if GPU inference workloads are part of the POC.",
+    items:[
+      { id:"gpuInScope", label:"GPU inference workloads in scope for this POC",
+        opts:["Yes","No","Not sure"] },
+      { id:"gpuVendor", label:"GPU vendor", opts:["NVIDIA only","NVIDIA and others","Non-NVIDIA only"], showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuTypes", label:"GPU types", multi:true, opts:["B200 / GB200","H100 / H200","A100","L40S","L4","A10G","T4","Other"], otherText:true, showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuDriver", label:"NVIDIA driver version on GPU nodes (r615 or newer required)",
+        opts:["r615 or newer","Older — can upgrade","Older — can't upgrade","Not sure"], showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuOperator", label:"NVIDIA GPU Operator (v26.7.0 or newer required)",
+        opts:["v26.7.0 or newer","Older than v26.7.0","Not used","Not sure"], showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuDriverMgmt", label:"Who manages the GPU driver",
+        opts:["GPU Operator","Cloud node image / pre-installed","Not sure"],
+        showIf: s => s.gpuInScope==="Yes" && (s.gpuOperator==="v26.7.0 or newer" || s.gpuOperator==="Older than v26.7.0") },
+      { id:"gpuOperatorNri", label:"GPU Operator's own NRI plugin",
+        opts:["Off","On","Not sure"],
+        showIf: s => s.gpuInScope==="Yes" && (s.gpuOperator==="v26.7.0 or newer" || s.gpuOperator==="Older than v26.7.0") },
+      { id:"gpuRuntime", label:"Container runtime on GPU nodes",
+        opts:["containerd 2.0 or newer","containerd 1.x","CRI-O","Not sure"], showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuNri", label:"NRI enabled on the container runtime",
+        opts:["Yes","No — can enable","No — can't enable","Not sure"], showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuPool", label:"GPU node pool Zesty can run on during the POC",
+        opts:["Yes — existing pool","Yes — new pool","No","Not sure"], showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuTaints", label:"Custom taints on GPU nodes", opts:["No","Yes","Not sure"], showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuSharing", label:"GPU sharing in use today", multi:true,
+        opts:["None","MIG","Time-slicing","MPS","HAMi","Other"], otherText:true, showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuScheduler", label:"Schedulers besides the default Kubernetes scheduler", multi:true,
+        opts:["None","Run:ai","KAI","Volcano","Kueue","YuniKorn","Other"], otherText:true, showIf: s => s.gpuInScope==="Yes" },
+      { id:"kaiOk", label:"OK to install KAI Scheduler with GPU sharing for every workload in the POC node pool",
+        opts:["Yes","No","Need to check"], showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuEngines", label:"Inference engines", multi:true,
+        opts:["vLLM","SGLang","NVIDIA NIM","Triton","TGI","TensorRT-LLM","Ollama","Custom PyTorch","Custom TensorFlow","Other"], otherText:true,
+        showIf: s => s.gpuInScope==="Yes" },
+      { id:"tfMemGrowth", label:"TensorFlow memory growth turned on", opts:["Yes","No","Not sure"],
+        showIf: s => s.gpuInScope==="Yes" && (s.gpuEngines||[]).includes("Custom TensorFlow") },
+      { id:"sglangMetrics", label:"SGLang --enable-metrics on", opts:["Yes","No","Not sure"],
+        showIf: s => s.gpuInScope==="Yes" && (s.gpuEngines||[]).includes("SGLang") },
+      { id:"gpusPerPod", label:"GPUs per inference pod", multi:true,
+        opts:["One GPU per pod","Some pods use 2+ GPUs (e.g. tensor parallel)","GPUs in more than one container of a pod","Not sure"],
+        showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuDeploy", label:"How inference workloads are deployed", multi:true,
+        opts:["Deployment","StatefulSet","Bare pods","KServe InferenceService","Ray Serve","Other"], otherText:true, showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuMemSetting", label:"Where the engine's GPU memory setting is defined (e.g. vLLM --gpu-memory-utilization)",
+        opts:["Pod YAML args, official images","Startup script, entrypoint or config file","Not sure"], showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuMetrics", label:"Inference pods' /metrics reachable from another pod in the cluster",
+        opts:["Yes","Blocked by NetworkPolicy or strict mTLS","Engine metrics only in our Prometheus","Not sure"], showIf: s => s.gpuInScope==="Yes" },
+      { id:"gpuScaling", label:"How inference replicas scale", multi:true,
+        opts:["HPA","KEDA","KServe / Ray Serve autoscaling","Custom controller","Fixed replica count","Other"], otherText:true, showIf: s => s.gpuInScope==="Yes" },
     ]},
   { section:"Delivery and cost visibility", hint:"",
     items:[
@@ -172,17 +340,21 @@ const QUESTIONS = [
       { id:"cur", label: s => {
           if (s.cloud==="Azure / AKS") return "Cost Management export available";
           if (s.cloud==="Oracle / OKE") return "OCI Usage Report available";
+          if (s.cloud==="Google Cloud / GKE") return "Cloud Billing export to BigQuery available";
           return "Cost and Usage Report (CUR) available";
         },
         opts: s => {
           if (s.cloud==="Azure / AKS") return ["Yes — tenant-wide","Yes — subscription-level only","No"];
           if (s.cloud==="Oracle / OKE") return ["Yes — tenancy-wide","Yes — compartment-level only","No"];
+          if (s.cloud==="Google Cloud / GKE") return ["Yes — billing account export","No"];
           return ["Yes — management payer","Yes — sub-accounts only","No"];
-        }, showIf: s => !!s.cloud },
+        }, showIf: s => !!s.cloud && s.hosting!=="On-prem data center" },
       { id:"storage", label: s => {
           if (s.cloud==="Azure / AKS") return "Azure Disk CSI driver and an expandable storage class";
           if (s.cloud==="Oracle / OKE") return "OCI Block Volume CSI driver and an expandable storage class";
-          if (s.cloud==="Rancher (RKE / RKE2)") return "A CSI driver and an expandable storage class";
+          if (s.cloud==="Google Cloud / GKE") return "Compute Engine Persistent Disk CSI driver and an expandable storage class";
+          if (s.cloud==="Rancher (RKE / RKE2)" || s.cloud==="Other or self-managed") return "A CSI driver and an expandable storage class";
+          if (s.cloud===OPENSHIFT) return "A CSI driver and an expandable storage class (e.g. ODF, vSphere CSI)";
           return "EBS CSI driver and an expandable storage class";
         },
         opts:["Yes","No","Not sure"], showIf: s => !!s.cloud },
@@ -193,7 +365,8 @@ const QUESTIONS = [
 const AUDIT_LOGGING_Q = { id:"auditLogging", label: s => {
     if (s.cloud==="Azure / AKS") return "AKS diagnostic logs enabled (kube-audit category)";
     if (s.cloud==="Oracle / OKE") return "OKE control-plane audit logging enabled (OCI Audit service)";
-    if (s.cloud==="Rancher (RKE / RKE2)") return "Kubernetes API server audit logging enabled";
+    if (s.cloud==="Google Cloud / GKE") return "GKE Cloud Audit Logs retained and accessible (Admin Activity logs are on by default)";
+    if (s.cloud==="Rancher (RKE / RKE2)" || s.cloud===OPENSHIFT || s.cloud==="Other or self-managed") return "Kubernetes API server audit logging enabled";
     return "EKS control-plane audit logging enabled";
   },
   opts:["No","Yes","Not sure"] };
@@ -201,7 +374,7 @@ const AUDIT_LOGGING_Q = { id:"auditLogging", label: s => {
 // Asked first, at the top of the form (inside intake) — everything else above
 // (autoscaler options, CNI options, account ID field, etc.) depends on it.
 const CLOUD_Q = { id:"cloud", label:"Cloud and Kubernetes flavor",
-  opts:["AWS / EKS","Azure / AKS","Oracle / OKE","Rancher (RKE / RKE2)","Other or self-managed"] };
+  opts:["AWS / EKS","Azure / AKS","Google Cloud / GKE","Oracle / OKE","Rancher (RKE / RKE2)",OPENSHIFT,"Other or self-managed"] };
 
 const state = {};
 const intake = { awsAccountIds:[""] };
@@ -242,10 +415,14 @@ function assess(){
   const rancher = g("cloud")==="Rancher (RKE / RKE2)";
   const aws = g("cloud")==="AWS / EKS";
   const azure = g("cloud")==="Azure / AKS";
+  const gke = g("cloud")==="Google Cloud / GKE";
+  const openshift = g("cloud")===OPENSHIFT;
+  const onprem = onPremHosted(state);
+  const designPartner = onprem && !rancher; // Rancher (cloud or on-prem) is supported; other on-prem is still design-partner
   const oldK = g("kver")==="Below 1.28";
   const preInPlace = g("kver")==="1.28 – 1.32";
   const karpenter = (g("autoscaler")||"").includes("Karpenter");
-  const cas = g("autoscaler")==="Cluster Autoscaler";
+  const cas = (g("autoscaler")||"").includes("Cluster Autoscaler");
   const mix = ga("mix");
 
   function cap(name, pillar, verdict, notes){ caps.push({name, pillar, verdict, notes}); }
@@ -255,7 +432,7 @@ function assess(){
     const n=[]; let v="in";
     if (other){ v="out"; n.push("No documented support outside AWS, Azure, Oracle OKE and Rancher."); }
     else {
-      if (azure || oke || rancher) n.push((azure?"Azure":oke?"Oracle OKE":"Rancher") + " visibility coverage is an open question internally — confirm the current matrix.");
+      if (azure || oke || rancher || openshift || gke) n.push((azure?"Azure":oke?"Oracle OKE":rancher?"Rancher":gke?"GKE":"OpenShift") + " visibility coverage is an open question internally — confirm the current matrix.");
       if (g("cur")==="No") { v="risk"; n.push("No cost export means list price only, not your negotiated rates."); }
       if ((g("cur")||"").includes("only")) n.push("A scoped export works; an org-wide export is also supported and preferable.");
       n.push("Needs no write permissions — the natural place to start a POC.");
@@ -308,6 +485,48 @@ function assess(){
     cap("PV autoscaling", "02 · Capital efficiency", v, n);
   }
 
+  // GPU optimization — requirements from Product's GPU POC checklist (v1, Dec 14 2026)
+  if (g("gpuInScope")==="Yes"){
+    const n=[]; let v="in";
+    const out = m => { v="out"; n.push(m); };
+    const risk = m => { if (v!=="out") v="risk"; n.push(m); };
+    const gi = k => ga(k);
+    if (g("gpuVendor")==="Non-NVIDIA only") out("NVIDIA GPUs only.");
+    if (oldK) out("Below the Kubernetes 1.28 floor.");
+    if (g("gpuDriver")==="Older — can't upgrade") out("NVIDIA driver r615 or newer is required and can't be upgraded here.");
+    if (g("gpuNri")==="No — can't enable") out("NRI must be enabled on the container runtime.");
+    if (g("kaiOk")==="No") out("Zesty uses KAI Scheduler to place more than one pod on a GPU; without it the POC can't run.");
+    if (g("gpuPool")==="No") out("Needs a GPU node pool to run on during the POC.");
+    if (g("gpuVendor")==="NVIDIA and others") risk("Only the NVIDIA nodes are in scope.");
+    if (g("gpuDriver")==="Older — can upgrade") risk("Driver upgrade to r615+ needed before the POC.");
+    if (g("gpuOperator")==="Older than v26.7.0") risk("GPU Operator upgrade to v26.7.0+ needed.");
+    if (g("gpuOperator")==="Not used") risk("The NVIDIA GPU Operator (v26.7.0+, managing the driver) is a requirement and isn't installed today.");
+    if (g("gpuDriverMgmt")==="Cloud node image / pre-installed") risk("The GPU Operator must manage the driver; today it comes with the node image.");
+    if (g("gpuOperatorNri")==="On") risk("The GPU Operator's own NRI plugin must be turned off.");
+    if (g("gpuRuntime")==="containerd 1.x") risk("containerd 2.0+ is required (or CRI-O with NRI).");
+    if (g("gpuNri")==="No — can enable") risk("NRI has to be enabled on the GPU nodes before the POC.");
+    if (gi("gpusPerPod").some(x => x!=="One GPU per pod" && x!=="Not sure")) risk("Multi-GPU or multi-container GPU pods — confirm with Product how they're handled in the POC.");
+    if (g("gpuMemSetting")==="Startup script, entrypoint or config file") risk("The engine memory setting isn't in the pod args — confirm with Product how Zesty will adjust it.");
+    if (g("gpuMetrics")==="Blocked by NetworkPolicy or strict mTLS") risk("Inference /metrics must be reachable in-cluster; a NetworkPolicy or mTLS exception is needed.");
+    if (g("gpuMetrics")==="Engine metrics only in our Prometheus") risk("Engine metrics only in Prometheus — confirm with Product whether that's enough.");
+    if (g("sglangMetrics")==="No") risk("SGLang needs --enable-metrics.");
+    if (g("tfMemGrowth")==="No") risk("TensorFlow memory growth is off — confirm with Product.");
+    const sched = gi("gpuScheduler").filter(x => x!=="None" && x!=="KAI");
+    if (sched.length) risk("Other scheduler in use (" + sched.join(", ") + ") — every workload in the POC pool must be scheduled by KAI.");
+    const share = gi("gpuSharing").filter(x => x!=="None");
+    if (share.length) risk("Existing GPU sharing (" + share.join(", ") + ") — confirm with Product how it interacts with KAI's GPU sharing.");
+    if (g("gpuTaints")==="Yes") n.push("Custom taints on GPU nodes — Zesty's components need matching tolerations.");
+    cap("GPU optimization", "02 · Capital efficiency", v, n);
+  }
+
+  /* OpenShift / on-prem: nothing is a clean "in" until Product confirms */
+  {
+    const pre = [];
+    if (openshift) pre.push("OpenShift: installed and rightsizing activated in R&D on ROSA (Oct 2026), but not yet in the documented support matrix — confirm with Product before committing.");
+    if (designPartner) pre.push("On-prem: not natively supported yet — this runs as a Product design-partner engagement (#on-prem-support).");
+    if (pre.length) caps.forEach(c => { if (c.verdict==="in") c.verdict = "risk"; c.notes.unshift(...pre); });
+  }
+
   /* install blockers to pre-empt */
   if (g("vpaExisting")==="Yes — Auto or Recreate mode") flags.push("<b>VPA already applying changes</b> (Auto/Recreate mode) — this will conflict with Kompass rightsizing on the same workloads, since both set pod resource requests. Disable VPA's write mode, or scope it off the workloads Kompass will manage, before enabling rightsizing.");
   if (g("vpaExisting")==="Yes — Off / Initial mode (recommendations only)") flags.push("VPA is present but recommendation-only, so no conflict today — confirm it stays out of Auto/Recreate mode before scaling out Kompass rightsizing.");
@@ -323,10 +542,23 @@ function assess(){
   if (calicoSelected) flags.push("<b>Calico</b> — not yet validated by Zesty, but the same rule applies: if pod IPs aren't VPC-routable (Calico overlay or natOutgoing), admission webhooks fail the same way Cilium overlay does. Check pod IPs against the VPC CIDRs before install.");
 
   if (g("internetAccess")==="No — restricted or mirrored") flags.push("<b>No direct internet access</b> — the Helm chart (<code>https://zesty-co.github.io/kompass</code>) needs to be mirrored into an internal repo, and images (ECR, quay.io, registry.k8s.io, Docker Hub) need to be mirrored into a private registry nodes can reach. The Kompass bridge and telemetry (<code>kompass-kafka.zesty.co</code>, Coralogix) also need an outbound path, even if just through a proxy.");
+  if (g("internetAccess")==="No — fully air-gapped (no outbound at all)") flags.push("<b>Fully air-gapped</b> — Kompass needs an outbound path to Zesty SaaS (the bridge's Kafka channel to <code>kompass-kafka.zesty.co</code>, plus telemetry), so a cluster with no outbound at all is not supported today. Route this to Product's on-prem / air-gapped design-partner track (#on-prem-support).");
+  if (g("outboundProxy")==="Yes") flags.push("<b>Corporate proxy</b> — Kompass needs <code>HTTP_PROXY</code> / <code>HTTPS_PROXY</code> / <code>NO_PROXY</code>, and <code>NO_PROXY</code> must cover in-cluster addresses (<code>.svc</code>, <code>.cluster.local</code>, pod and service CIDRs) or API-server calls go to the proxy and fail. Confirm the chart's proxy support with R&D before install day." + (openshift ? " On OpenShift, copy the values from <code>oc get proxy cluster -o yaml</code> — use <code>status.noProxy</code>, not <code>spec.noProxy</code>. OpenShift does not inject its cluster proxy into Helm-installed apps." : ""));
+  if (g("outboundProxy")==="Not sure") flags.push("Confirm whether outbound traffic goes through a <b>corporate proxy</b> — if it does, Kompass needs proxy settings and a complete <code>NO_PROXY</code> before install.");
+  const reg = g("registryMirror");
+  if (reg && reg!=="None — pull from public registries") flags.push("<b>Internal registry (" + (reg==="Other" && g("registryMirror_other") ? g("registryMirror_other") : reg) + ")</b> — mirror the Kompass chart and images into it before install day, and set the chart's image registry override and pull secret.");
+  if (g("clusterAdmin")==="No — namespace or project-scoped only") flags.push("<b>No cluster-admin</b> — Kompass installs cluster-scoped CRDs and RBAC. A cluster admin has to run the install (or pre-install the CRDs); if that's not allowed, Kompass can't be installed.");
+  if (g("clusterAdmin")==="Not sure") flags.push("Confirm the installer has <b>cluster-admin</b> — Kompass creates cluster-scoped CRDs and RBAC.");
+  if (openshift){
+    if (g("podSecurity")==="No — restricted-v2 only") flags.push("<b>OpenShift SCC</b> — Kompass components need a custom SCC bound to their service accounts. If the customer can't grant one, the install is blocked. Confirm the exact SCC with R&D.");
+    else if (g("podSecurity")==="Yes") flags.push("<b>OpenShift SCC</b> — plan the SCC binding with the customer's cluster admin before install day; confirm the exact SCC with R&D.");
+    else if (g("podSecurity")==="Not sure") flags.push("Confirm whether a cluster admin can grant Kompass a <b>custom SCC</b> — the default restricted-v2 SCC is not enough.");
+  } else if (g("podSecurity")==="Restricted") flags.push("<b>Pod Security Admission: Restricted</b> on new namespaces — pods without restricted-compliant security settings are rejected. Exempt or relabel the Kompass namespace, or confirm with R&D that the chart's defaults pass Restricted.");
+  else if (g("podSecurity")==="Not sure" && onPremFlavor(state)) flags.push("Confirm the <b>Pod Security Admission</b> level on new namespaces — Restricted rejects pods that don't set restricted-compliant security settings.");
   if (g("internetAccess")==="Not sure") flags.push("Confirm whether this cluster has direct internet access before install day — it changes whether the chart and images can be pulled directly or need to be mirrored first.");
 
   if (g("egressPolicy")==="Yes, default-deny with an allow-list"){
-    const idNote = aws ? "IRSA or Pod Identity" : azure ? "Workload Identity" : oke ? "Instance Principals" : "your workload identity mechanism";
+    const idNote = aws ? "IRSA or Pod Identity" : azure ? "Workload Identity" : gke ? "Workload Identity Federation for GKE" : oke ? "Instance Principals" : "your workload identity mechanism";
     const awsNote = aws ? "" : " (the exact destinations below are EKS-documented — confirm the equivalents for your cloud)";
     flags.push("<b>Default-deny egress</b>" + awsNote + " — before install, allow: the Kubernetes API (443) and kube-dns (53); the Kompass bridge's Kafka channel to <code>kompass-kafka.zesty.co</code> on <b>9094–9097</b>; STS and S3 in-region (443); <code>api.pricing.us-east-1.amazonaws.com</code> (443); Coralogix telemetry at <code>ingress.eu2.coralogix.com</code> (443, on by default); and instance metadata 169.254.169.254 on port 80 if not using " + idNote + ". On Cilium specifically, a bare <code>*</code> wildcard matches exactly one DNS label — <code>*.amazonaws.com</code> won't match <code>sts.eu-west-1.amazonaws.com</code>; use the two-label pattern instead.");
   }
@@ -341,6 +573,7 @@ function assess(){
     }
   }
 
+  if (g("imds")==="Blocked or restricted") flags.push("<b>Instance metadata blocked for pods</b> — Kompass may not discover the cloud account, region and cluster name on its own. Confirm with R&D which values to set statically in the Helm values for this cloud.");
   if (g("imds")==="Restricted or IMDSv2-only") flags.push("<b>Instance metadata restricted</b> — set account ID, region and cluster name statically in values. The account ID must be a quoted string.");
   if (g("deployMethod")==="Terraform (Helm provider)"){
     if (g("terraformVersion")==="No") flags.push("<b>Terraform Helm provider too old</b> — needs to be 2.17 or higher, or chart rendering fails with an invalid semantic-version error (<code>semverCompare</code>).");
@@ -365,7 +598,7 @@ function assess(){
 
   if (g("nodes")==="Over 1,000" || g("workloads")==="Over 10,000") flags.push("<b>Large estate</b> — use VictoriaMetrics cluster mode, and note there is no published maximum cluster size. Do not quote one.");
 
-  const auditLogLabel = azure ? "AKS diagnostic logging" : oke ? "OKE audit logging" : rancher ? "API server audit logging" : "EKS audit logging";
+  const auditLogLabel = azure ? "AKS diagnostic logging" : gke ? "GKE audit logging" : oke ? "OKE audit logging" : (rancher || openshift || other) ? "API server audit logging" : "EKS audit logging";
   if (g("auditLogging")==="No") flags.push("<b>" + auditLogLabel + " off</b> — turn it on before relying on it as a corroborating record of Kompass's changes; Kompass's own audit metrics only retain one week.");
   if (g("auditLogging")==="Not sure") flags.push("Confirm whether <b>" + auditLogLabel + "</b> is on — it's the durable, independent record of Kompass's changes, and it isn't on by default.");
 
@@ -374,6 +607,13 @@ function assess(){
   if (intake.ksmExisting==="Yes") flags.push("<b>kube-state-metrics already running</b>" + (intake.ksmEndpoint ? " at <code>"+intake.ksmEndpoint+"</code>" : "") + " (per intake) — point Kompass at it during install, do not deploy a second copy.");
 
   /* integration notes — not blockers, just scoping */
+  if (g("gpuInScope")==="Yes") integrationNotes.push("GPU: ask for one HPA or ScaledObject YAML from an inference workload (metric name, what it measures, target value), per Product's GPU POC checklist.");
+  if (g("gpuInScope")==="Yes"){
+    const unsure = ["gpuDriver","gpuOperator","gpuOperatorNri","gpuRuntime","gpuNri","gpuPool","gpuMetrics","gpuMemSetting"].filter(k => g(k)==="Not sure");
+    if (unsure.length || g("kaiOk")==="Need to check") flags.push("<b>GPU prerequisites still open</b> — confirm driver r615+, GPU Operator v26.7.0+ managing the driver with its NRI plugin off, containerd 2.0+ (or CRI-O) with NRI, a POC GPU pool and KAI Scheduler approval before scheduling the POC.");
+  }
+  if (onprem && g("onpremCost")==="Yes") integrationNotes.push("On-prem cost: get the customer's per-node or per-vCPU/GB rate before kickoff so savings can be stated in dollars; confirm with Product how Kompass prices on-prem nodes.");
+  if (onprem && g("onpremCost")!=="Yes") integrationNotes.push("On-prem cost: no internal rate yet — agree a per-node or per-vCPU/GB rate with the customer up front, or the business case has no dollar figure. Confirm with Product how Kompass prices on-prem nodes.");
   if (g("jvmMetrics")==="Yes") integrationNotes.push("JVM-aware rightsizing: expose /actuator/prometheus (Micrometer) or /metrics (JMX Exporter) on each Java app, declare the metrics port as a containerPort, and label the pods (monitoring.zesty.co/jvm: \"enabled\"). Each future Kompass upgrade needs the jvm-metrics values file passed again, or collection switches off.");
 
   /* sizing hint */
@@ -386,7 +626,7 @@ function assess(){
     const big = g("nodes")==="100 – 1,000" || g("nodes")==="Over 1,000" || wl==="Over 10,000";
     sizing.push(big ? "VictoriaMetrics <b>cluster mode</b> — production, 100+ nodes or 1,000+ pods" : "VictoriaMetrics single-pod mode is fine at this scale");
     sizing.push("Storage class must set <code>allowVolumeExpansion: true</code>");
-    if (g("internetAccess")==="No — restricted or mirrored") sizing.push("Air-gapped or mirrored registry: triple the disk sizes above");
+    if ((g("internetAccess")||"").startsWith("No")) sizing.push("Air-gapped or mirrored registry: triple the disk sizes above");
   }
   if (g("auditLogging")==="Yes") sizing.push("The audit trail (kompass_rs_audit_event / kompass_rs_recommendations) retains one week in-cluster by default — not a substitute for control-plane audit logs on anything compliance-sensitive.");
 
@@ -399,7 +639,9 @@ function assess(){
   const answered = Object.keys(state).length;
   let head, sub;
   if (answered < 6){ head = "Keep going"; sub = `Answered ${answered} of ${visibleTotal}. The verdict firms up as you go.`; }
+  else if (designPartner){ head = "Design-partner track"; sub = "On-prem isn't natively supported yet. If the rest looks good, bring Product in (#on-prem-support) before proposing a POC."; }
   else if (other){ head = "Not a fit"; sub = "No documented support for this platform. Worth logging as a competitive loss reason rather than running a POC."; }
+  else if (openshift){ head = "Confirm support first"; sub = "OpenShift is validated in R&D but not yet documented. Check with Product before promising a POC; the analysis below still applies."; }
   else if (score >= 2.8){ head = "Strong fit"; sub = "Most of the platform applies. Lead with visibility, then rightsizing, and scope the rest."; }
   else if (score >= 1.4){ head = "Scoped fit"; sub = "Run it, but say up front which pillars are out of scope and why. That honesty is what makes the POC credible."; }
   else { head = "Weak fit"; sub = "Little of the platform applies as configured. Decide whether the prerequisites are worth their effort before proposing a POC."; }
@@ -434,18 +676,18 @@ function renderIntake(){
         <input type="date" id="povStartDate" value="${intake.povStartDate||""}">
       </div>
       <div class="q">
-        <label class="lbl">${resolveField(CLOUD_Q.label, state)}</label>
+        <label class="lbl">${resolveField(CLOUD_Q.label, state)}${tipHtml("cloud")}</label>
         <div class="opts" data-id="cloud" data-multi="false">
           ${resolveOpts(CLOUD_Q, state).map(o => `<button type="button" aria-pressed="${state.cloud===o}" data-v="${o}">${o}</button>`).join("")}
         </div>
       </div>
       <div class="q">
-        <label class="lbl" for="clusterCount">Number of Kubernetes clusters</label>
-        <input type="number" id="clusterCount" min="0" placeholder="e.g. 4" value="${intake.clusterCount||""}">
+        <label class="lbl"><span id="clusterCountLbl">Number of Kubernetes clusters</span>${tipHtml("clusterCount")}</label>
+        <input type="number" id="clusterCount" aria-labelledby="clusterCountLbl" min="0" placeholder="e.g. 4" value="${intake.clusterCount||""}">
       </div>
       ${state.cloud ? `
       <div class="q">
-        <label class="lbl">${accountFieldInfo().label}</label>
+        <label class="lbl">${accountFieldInfo().label}${tipHtml("account")}</label>
         <div id="acctRows"></div>
         <button type="button" id="addAcct">+ Add account</button>
       </div>` : ""}
@@ -477,8 +719,10 @@ function accountFieldInfo(){
   const c = state.cloud;
   if (c==="AWS / EKS") return { label:"AWS account ID(s) with EKS", hint:"One or more 12-digit account IDs where the EKS clusters live.", placeholder:"123456789012", numeric:true, err:"At least one AWS account ID is required." };
   if (c==="Azure / AKS") return { label:"Azure subscription ID(s) with AKS", hint:"One or more subscription IDs (GUIDs) where the AKS clusters live.", placeholder:"00000000-0000-0000-0000-000000000000", numeric:false, err:"At least one Azure subscription ID is required." };
+  if (c==="Google Cloud / GKE") return { label:"GCP project ID(s) with GKE", hint:"One or more project IDs where the GKE clusters live.", placeholder:"my-project-123456", numeric:false, err:"At least one GCP project ID is required." };
   if (c==="Oracle / OKE") return { label:"OCI tenancy OCID(s) with OKE", hint:"One or more tenancy OCIDs where the OKE clusters live.", placeholder:"ocid1.tenancy.oc1..aaaaaaaa", numeric:false, err:"At least one OCI tenancy OCID is required." };
   if (c==="Rancher (RKE / RKE2)") return { label:"Cluster or account identifier(s)", hint:"Rancher cluster ID, or the underlying account/subscription ID where these clusters run.", placeholder:"c-m-xxxxxxxx", numeric:false, err:"At least one cluster or account identifier is required." };
+  if (c===OPENSHIFT) return { label:"OpenShift cluster ID(s), or the cloud account it runs in", hint:"Cluster ID from <code>oc get clusterversion version -o jsonpath='{.spec.clusterID}'</code>, or the AWS/Azure account for ROSA/ARO.", placeholder:"00000000-0000-0000-0000-000000000000", numeric:false, err:"At least one cluster ID or account is required." };
   // "Other or self-managed" — this field is hidden entirely until cloud is answered,
   // so by the time this runs it's a deliberate choice, not a default.
   return { label:"Account or subscription ID(s) hosting these clusters", hint:"Whatever applies to your environment.", placeholder:"e.g. 123456789012, or a subscription/tenancy ID", numeric:false, err:"At least one account or subscription identifier is required." };
@@ -524,14 +768,14 @@ function renderForm(){
     <section>
       <h2>Observability and monitoring</h2>
       <div class="q">
-        <label class="lbl">Existing observability stack</label>
+        <label class="lbl">Existing observability stack${tipHtml("observability")}</label>
         <div class="opts" data-id="observability" data-multi="true">
           ${["Datadog","Prometheus","CloudWatch","Splunk","Other","None"].map(o=>`<button type="button" aria-pressed="${obsPressed(o)}" data-v="${o}">${o}</button>`).join("")}
         </div>
         ${obsOther ? `<input type="text" id="observabilityOther" placeholder="Please specify" style="margin-top:8px" value="${intake.observabilityOther||""}">` : ""}
       </div>
       <div class="q">
-        <label class="lbl">Existing kube-state-metrics deployment</label>
+        <label class="lbl">Existing kube-state-metrics deployment${tipHtml("ksmExisting")}</label>
         <div class="opts" data-id="ksmExisting" data-multi="false">
           ${["No","Yes","Not sure"].map(o=>`<button type="button" aria-pressed="${intake.ksmExisting===o}" data-v="${o}">${o}</button>`).join("")}
         </div>
@@ -544,7 +788,7 @@ function renderForm(){
       </div>` : ""}
       ${auditVisible ? `
       <div class="q">
-        <label class="lbl">${resolveField(AUDIT_LOGGING_Q.label, state)}</label>
+        <label class="lbl">${resolveField(AUDIT_LOGGING_Q.label, state)}${tipHtml("auditLogging")}</label>
         <div class="opts" data-id="auditLogging" data-multi="false">
           ${AUDIT_LOGGING_Q.opts.map(o=>`<button type="button" aria-pressed="${state.auditLogging===o}" data-v="${o}">${o}</button>`).join("")}
         </div>
@@ -576,7 +820,7 @@ function renderForm(){
         return `
         <div class="q${q.showIf ? ' sub' : ''}">
           ${q.showIf ? '<div class="followup">Follow-up</div>' : ''}
-          <label class="lbl">${label}</label>
+          <label class="lbl">${label}${tipHtml(q.id)}</label>
           ${whyLine ? `<div class="why">${whyLine}</div>` : ""}
           <div class="opts" data-id="${q.id}" data-multi="${q.multi?'true':'false'}">
             ${opts.map(o => `<button type="button" aria-pressed="${pressed(o)}" data-v="${o}">${o}</button>`).join("")}
@@ -636,7 +880,7 @@ function summary(){
   if (r.flags.length){ lines.push("", "INSTALL BLOCKERS TO PRE-EMPT"); r.flags.forEach(f=>lines.push("  - "+strip(f))); }
   if (r.integrationNotes.length){ lines.push("", "INTEGRATION NOTES"); r.integrationNotes.forEach(n=>lines.push("  - "+strip(n))); }
   if (r.sizing.length){ lines.push("", "SIZING"); r.sizing.forEach(sz=>lines.push("  - "+strip(sz))); }
-  lines.push("", "Generated with the Kompass fit check v2.2. Azure and Oracle OKE coverage are open questions — confirm internally. Cilium guidance is from the validated EKS+Cilium white paper (v2.5); Calico is not yet validated.");
+  lines.push("", "Generated with the Kompass fit check v2.5. Azure, Oracle OKE and GKE cost-visibility coverage are open questions — confirm internally. GPU requirements are from Product's GPU POC checklist v1 (Dec 14, 2026). OpenShift and non-Rancher on-prem guidance is pre-GA (R&D validation, Product design-partner track). Cilium guidance is from the validated EKS+Cilium white paper (v2.5); Calico is not yet validated.");
   return lines.join("\n");
 }
 
