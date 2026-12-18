@@ -17,6 +17,18 @@ Page and API share one hostname:
 `https://<gateway-host>/fit-check/kompass-fit-check-78f701d1.html` and `.../fit-check/submissions`.
 Terraform rewrites the page's `API_URL` to this endpoint when it uploads it; `site/` itself is untouched.
 
+## Live deployment
+
+- **Page:** https://dghm36bf3zrjlca6nhn2ax7oku.apigateway.us-sanjose-1.oci.customer-oci.com/fit-check/kompass-fit-check-78f701d1.html
+- **Region / compartment:** us-sanjose-1, `sales-demo/kompass-fit-check`
+- **Resource Manager stack:** `kompass-fit-check` (`ocid1.ormstack.oc1.us-sanjose-1.amaaaaaaynzzqiaajsbblpnwzfgtlu7l6nw6jbknatcqfscntqujm4uw6zca`)
+- **Function image:** `sjc.ocir.io/fri6szgshbny/kompass-fit-check/submissions:1.0.2`
+- **DKIM:** CNAME `kompass-fit-check-202612._domainkey.sales-sandbox.zesty.co` →
+  `kompass-fit-check-202612.sales-sandbox.zesty.co.dkim.sjc1.oracleemaildelivery.com` (Route 53)
+
+To change it, update the stack (new zip of `oci/` + `site/` from `git archive`, or new variables),
+run a plan job, review, then apply from that plan.
+
 ## Deploy
 
 Prerequisites: Terraform 1.5+ (or OCI Resource Manager), Docker, an OCI user that can manage
