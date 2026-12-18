@@ -11,9 +11,8 @@ locals {
   page = replace(file("${path.module}/${var.site_file}"), "/const API_URL = \"[^\"]*\";/", "const API_URL = \"${local.api_url}\";")
 }
 
-data "oci_objectstorage_namespace" "ns" {
-  compartment_id = local.c
-}
+# Namespace is tenancy-wide.
+data "oci_objectstorage_namespace" "ns" {}
 
 data "oci_core_services" "all" {
   filter {
