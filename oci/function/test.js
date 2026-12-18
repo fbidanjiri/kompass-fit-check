@@ -17,7 +17,7 @@ function setup({ saveErr, emailErr } = {}) {
     set statusCode(s) { res.status = s; },
     setResponseHeader(k, v) { res.headers[k] = v; },
   } };
-  const call = async input => Object.assign(res, { body: JSON.parse(await handle(input, ctx)) });
+  const call = async input => Object.assign(res, { body: await handle(input, ctx) });
   return { call, rows, emails };
 }
 

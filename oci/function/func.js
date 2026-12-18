@@ -8,8 +8,7 @@ function makeHandler(deps) {
   return async function handle(input, ctx) {
     const respond = (status, obj) => {
       ctx.httpGateway.statusCode = status;
-      ctx.httpGateway.setResponseHeader("Content-Type", "application/json");
-      return JSON.stringify(obj);
+      return obj; // the FDK serialises objects as JSON
     };
     try {
       const body = JSON.parse(input || "{}");
@@ -81,7 +80,7 @@ if (require.main === module) {
       } catch (err) {
         console.error("Failed to initialise OCI clients:", err);
         ctx.httpGateway.statusCode = 500;
-        return JSON.stringify({ error: "Internal error" });
+        return { error: "Internal error" };
       }
     }
     return handler(input, ctx);
